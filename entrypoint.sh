@@ -13,7 +13,32 @@ if [ ! -d "$APP_DIR" ]; then
     echo "Initializing Laravel Rust application..."
 
     cd "$(dirname "$APP_DIR")"
-    laravel new --rust app
+    if [ -f /opt/laravel-template/Cargo.toml ]; then
+        # Use the snapshot packaged in this image rather than downloading the
+        # latest skeleton when an older Docker tag is started.
+        STAGING_DIR="$(mktemp -d /laravel/.app-XXXXXX)"
+        trap 'rm -rf -- "$STAGING_DIR"' EXIT
+        cp -a /opt/laravel-template/. "$STAGING_DIR/"
+
+        (
+            cd "$STAGING_DIR"
+            umask 077
+            cp .env.example .env
+            # Never reuse an application key baked into a public image.
+            KEY="${APP_KEY:-base64:$(openssl rand -base64 32)}"
+            sed -i '/^APP_KEY=/d' .env
+            printf '\nAPP_KEY=%s\n' "$KEY" >> .env
+            if [ -f package-lock.json ]; then
+                npm ci
+            else
+                npm install
+            fi
+        )
+        mv "$STAGING_DIR" "$APP_DIR"
+        trap - EXIT
+    else
+        laravel new --rust app
+    fi
 else
     echo "Existing Laravel application detected."
 fi
