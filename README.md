@@ -15,7 +15,7 @@ A Docker-based development environment for [Laravel Rust](https://github.com/lar
 
 ## Quick start
 
-The examples use `bezuidenhout/laravel-rust:latest` as a placeholder. Replace it with the published Docker Hub image name.
+The published image is available as [`bezuidenhout/laravel-rust`](https://hub.docker.com/r/bezuidenhout/laravel-rust). Use `latest` for the newest published combination or an exact version tag to keep the environment fixed.
 
 ### Docker Compose
 
@@ -103,7 +103,7 @@ Ensure the mounted directory is writable by the container user (UID/GID 1000). T
 The entrypoint performs the following steps:
 
 1. Loads the Laravel CLI environment.
-2. Creates `/laravel/app` by running `laravel new --rust app` if the application directory does not exist.
+2. Creates `/laravel/app` from the versioned skeleton embedded in CI-published images if the application directory does not exist. It generates a unique application key (or uses the supplied `APP_KEY`) and installs frontend dependencies. Unversioned local builds use `laravel new --rust app` instead.
 3. Changes the working directory to `/laravel/app`.
 4. Adjusts the generated Vite configuration, where its expected localhost configuration is present, to listen on all container interfaces and use localhost for browser HMR connections.
 5. For the default command, sets `SERVER_HOST=0.0.0.0`, runs `laravel migrate --force`, and starts `laravel dev`.
@@ -187,7 +187,64 @@ The base image can be overridden at build time using `RUST_IMAGE`:
 docker build --build-arg RUST_IMAGE=rust:1-trixie -t laravel-rust:local .
 ```
 
-Alternative base images should be compatible with the Debian package installation steps in the Dockerfile. Rust, Node.js and Laravel CLI versions may change between builds because the base tag and installers are not fully pinned.
+Alternative base images should be compatible with the Debian package installation steps in the Dockerfile. Rust, Node.js and Laravel CLI versions may change between unversioned local builds because the base tag and installers are not fully pinned.
+
+For a version-pinned local build, supply all three version arguments in addition to the base image:
+
+```bash
+docker build \
+  --build-arg RUST_IMAGE=rust:1.100.1-trixie \
+  --build-arg RUST_VERSION=1.100.1 \
+  --build-arg LARAVEL_VERSION=0.3.0 \
+  --build-arg LARAVEL_SKELETON_TAG=v0.3.0 \
+  -t laravel-rust:0.3.0-local .
+```
+
+## Image versioning and CI/CD
+
+The [GitHub Actions workflow](https://github.com/mbezuidenhout/docker-laravel-rust/actions) checks upstream releases hourly and can also be triggered manually.
+
+It monitors:
+
+- The published, non-yanked stable numeric versions of the [`laravel-rust` framework crate](https://crates.io/crates/laravel-rust) (including the current 0.x beta release line).
+- Published full-version tags of the [official Rust Debian Trixie image](https://hub.docker.com/_/rust), so a new Rust release is built once its Docker base is available.
+- The matching [Laravel application skeleton releases](https://github.com/laravel/rust/releases), which are separate from framework releases.
+
+Only new version combinations are built. On its first run, the workflow starts with the most recent available combination; it does not automatically rebuild every historical release from before CI was enabled. Subsequent checks also pick up intermediate versions missed between scans. If a compatible skeleton is not published yet, or a build fails, the workflow fails safely and retries on the next scheduled run.
+
+Each build pins the full Rust version, snapshots the matching upstream application skeleton and pins the framework crate to an exact version in `Cargo.toml` and `Cargo.lock`. It verifies the versions and runs `cargo check --locked` on a newly initialised AMD64 project before publishing a multi-platform image for `linux/amd64` and `linux/arm64`.
+
+| Tag | Purpose |
+| --- | --- |
+| `latest` | Moving alias for the latest successfully published combination. |
+| `laravel-0.3.0-rust-1.100.1` | Example exact framework and compiler version pair. |
+| `legacy-before-ci` | Previous unversioned `latest`, if present before the first CI build. |
+
+Examples (exact tags are available only after successful publication):
+
+```bash
+docker pull bezuidenhout/laravel-rust:latest
+docker pull bezuidenhout/laravel-rust:laravel-0.3.0-rust-1.100.1
+```
+
+The release workflow does not intentionally overwrite existing exact version tags. Node.js and the Laravel CLI are installed at image build time and are not independently tracked as version triggers. Switching Docker tags does not upgrade or downgrade an existing application mounted at `/laravel/app`; version pinning applies to newly initialised applications. Back up an existing application before upgrading its framework or toolchain.
+
+### Maintainer setup
+
+1. In [Docker Hub security settings](https://app.docker.com/settings/personal-access-tokens), create a personal access token with **Read & Write** access (no Delete permission needed).
+2. Open the [GitHub repository Actions secrets settings](https://github.com/mbezuidenhout/docker-laravel-rust/settings/secrets/actions) and create a repository secret named `DOCKERHUB_TOKEN` with the token as its value. The workflow already uses Docker Hub username `bezuidenhout` and image name `bezuidenhout/laravel-rust`.
+3. Commit and push the workflow, Dockerfile, entrypoint, release-planning scripts and README to the GitHub repository's default branch. Enable GitHub Actions if needed.
+4. Open **Actions → Build and publish Laravel Rust → Run workflow** and check the first build. Subsequent scheduled runs check at minute 23 of every hour (UTC).
+
+The scheduled workflow must be on the default branch. GitHub may delay scheduled jobs, and scheduled workflows in public repositories may be disabled after 60 days without repository activity. Re-enable them in the Actions tab if that happens.
+
+Run the local release-planning tests without contacting the registry:
+
+```bash
+python3 -B -m unittest discover -s scripts -v
+bash -n entrypoint.sh
+```
+
 
 ## Development use only
 
