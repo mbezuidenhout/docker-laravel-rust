@@ -46,6 +46,33 @@ fi
 # Switch to the application directory
 cd "$APP_DIR"
 
+# Make locally installed npm binaries available
+export PATH="$APP_DIR/node_modules/.bin:$PATH"
+
+# Ensure npm dependencies are installed and compatible
+if [ -f package.json ]; then
+    NEEDS_INSTALL=0
+
+    if [ ! -x node_modules/.bin/concurrently ]; then
+        NEEDS_INSTALL=1
+    elif [ -d node_modules/vite-plus ]; then
+        if ! node -e "require('./node_modules/vite-plus/binding/index.cjs')" >/dev/null 2>&1; then
+            echo "Incompatible or missing Vite Plus native bindings."
+            NEEDS_INSTALL=1
+        fi
+    fi
+
+    if [ "$NEEDS_INSTALL" -eq 1 ]; then
+        echo "Installing npm dependencies for $(node -p 'process.platform + \"-\" + process.arch')..."
+
+        if [ -f package-lock.json ]; then
+            npm ci --include=dev --include=optional
+        else
+            npm install --include=dev --include=optional
+        fi
+    fi
+fi
+
 # Configure Vite for Docker
 VITE_CONFIG="$APP_DIR/vite.config.ts"
 
